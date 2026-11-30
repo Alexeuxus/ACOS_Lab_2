@@ -13,13 +13,17 @@ enum class MessageKind {
 
 enum class Command {
     Ping,
-    Pong
+    Pong,
+    Msg,
+    Ok,
+    History
 };
 
 struct Message {
     MessageKind kind;
     std::uint64_t id;
     Command command;
+    std::string payload;
 };
 
 std::string serialize(const Message& message);

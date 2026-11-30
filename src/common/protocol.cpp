@@ -33,6 +33,20 @@ std::string_view next_token(std::string_view& input) noexcept {
     return token;
 }
 
+void validate_payload(const std::string& payload, bool is_message) {
+    if (payload.find('\n') != std::string::npos ||
+        payload.find('\r') != std::string::npos) {
+        throw std::invalid_argument(
+            "Payload must contain exactly one line"
+        );
+    }
+
+    if (is_message && payload.find('|') != std::string::npos) {
+        throw std::invalid_argument(
+            "Message payload cannot contain '|'");
+    }
+}
+
 } // namespace
 
 // forms message into a string
@@ -43,37 +57,89 @@ std::string serialize(const Message& message) {
 
     const char* kind_text = nullptr;
     const char* command_text = nullptr;
+    bool include_payload = false;
+    bool is_message = false;
 
     switch (message.kind) {
         case MessageKind::Request:
-            if (message.command != Command::Ping) {
-                throw std::invalid_argument(
-                    "Invalid command for REQUEST"
-                );
-            }
-
             kind_text = "REQ";
-            command_text = "PING";
+
+            switch (message.command) {
+                case Command::Ping:
+                    command_text = "PING";
+                    break;
+
+                case Command::Msg:
+                    command_text = "MSG";
+                    include_payload = true;
+                    is_message = true;
+                    break;
+
+                case Command::History:
+                    command_text = "HISTORY";
+                    break;
+
+                default:
+                    throw std::invalid_argument(
+                        "Invalid command for REQUEST"
+                    );
+            }
             break;
 
         case MessageKind::Response:
-            if (message.command != Command::Pong) {
-                throw std::invalid_argument(
-                    "Invalid command for RESPONSE"
-                );
-            }
-
             kind_text = "RES";
-            command_text = "PONG";
+
+            switch (message.command) {
+                case Command::Pong:
+                    command_text = "PONG";
+                    break;
+
+                case Command::Ok:
+                    command_text = "OK";
+                    break;
+
+                case Command::History:
+                    command_text = "HISTORY";
+                    include_payload = !message.payload.empty();
+                    break;
+
+                default:
+                    throw std::invalid_argument(
+                        "Invalid command for RESPONSE"
+                    );
+            }
             break;
 
         default:
             throw std::invalid_argument("Unknown message kind");
     }
 
-    return std::string(kind_text) + " " +
-           std::to_string(message.id) + " " +
-           command_text;
+    if (!include_payload && !message.payload.empty()) {
+        throw std::invalid_argument(
+            "This command cannot contain a payload"
+        );
+    }
+
+    validate_payload(message.payload, is_message);
+
+    // example: REQ <id> PING
+    // RES <id> PONG
+
+    // REQ <id> MSG <text>
+    // RES <id> OK
+
+    // REQ <id> HISTORY
+    // RES <id> HISTORY <payload>
+    std::string result = std::string(kind_text) + " " +
+                         std::to_string(message.id) + " " +
+                         command_text;
+
+    if (include_payload) {
+        result += " ";
+        result += message.payload;
+    }
+
+    return result;
 }
 
 // forms string into a message
@@ -88,15 +154,24 @@ Message parse(std::string_view line) {
     const std::string_view kind_token = next_token(line);
     const std::string_view id_token = next_token(line);
     const std::string_view command_token = next_token(line);
-    const std::string_view extra_token = next_token(line);
+    const bool has_payload_separator = !line.empty();
 
-    if (kind_token.empty() ||
-        id_token.empty() ||
-        command_token.empty() ||
-        !extra_token.empty()) {
+    if (kind_token.empty() || id_token.empty() || command_token.empty()) {
         throw std::invalid_argument(
             "Invalid message format"
         );
+    }
+
+    std::string_view payload;
+
+    if (has_payload_separator) {
+        if (line.front() != ' ') {
+            throw std::invalid_argument(
+                "Invalid payload separator"
+            );
+        }
+        line.remove_prefix(1);
+        payload = line;
     }
 
     MessageKind kind;
@@ -127,33 +202,63 @@ Message parse(std::string_view line) {
     }
 
     Command command;
+    bool needs_payload = false;
+    bool is_message = false;
 
-    if (command_token == "PING") {
-        command = Command::Ping;
-    } else if (command_token == "PONG") {
-        command = Command::Pong;
+    if (kind == MessageKind::Request) {
+        if (command_token == "PING") {
+            command = Command::Ping;
+        } else if (command_token == "MSG") {
+            command = Command::Msg;
+            needs_payload = true;
+            is_message = true;
+        } else if (command_token == "HISTORY") {
+            command = Command::History;
+        } else {
+            throw std::invalid_argument(
+                "Unknown request command: " + std::string(command_token)
+            );
+        }
     } else {
+        if (command_token == "PONG") {
+            command = Command::Pong;
+        } else if (command_token == "OK") {
+            command = Command::Ok;
+        } else if (command_token == "HISTORY") {
+            command = Command::History;
+        } else {
+            throw std::invalid_argument(
+                "Unknown response command: " + std::string(command_token)
+            );
+        }
+    }
+
+    if (needs_payload && !has_payload_separator) {
         throw std::invalid_argument(
-            "Unknown command: " + std::string(command_token)
+            "MSG request requires a payload separator"
         );
     }
 
-    // type and command validation
-    if (kind == MessageKind::Request &&
-        command != Command::Ping) {
+    if (is_message) {
+        validate_payload(std::string(payload), true);
+    } else if (payload.find('\n') != std::string_view::npos ||
+               payload.find('\r') != std::string_view::npos) {
         throw std::invalid_argument(
-            "REQUEST can contain only PING"
+            "Payload must contain exactly one line"
         );
     }
 
-    if (kind == MessageKind::Response &&
-        command != Command::Pong) {
+    const bool permits_payload =
+        (kind == MessageKind::Request && command == Command::Msg) ||
+        (kind == MessageKind::Response && command == Command::History);
+
+    if (has_payload_separator && !permits_payload) {
         throw std::invalid_argument(
-            "RESPONSE can contain only PONG"
+            "This command cannot contain a payload"
         );
     }
 
-    return Message{kind, id, command};
+    return Message{kind, id, command, std::string(payload)};
 }
 
 } // namespace protocol
