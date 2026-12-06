@@ -9,11 +9,12 @@ namespace inbound {
 void run_connection(
     int fd,
     SocketWriter& writer,
+    chat::ChatHistory& history,
     const ResponseHandler& on_response
 ) {
     LineReader reader(fd);
 
-    InboundFSM fsm;
+    InboundFSM fsm(history);
 
     while (true) {
         const auto line = reader.recv_line();
@@ -46,6 +47,15 @@ void run_connection(
                 );
         }
     }
+}
+
+void run_connection(
+    int fd,
+    SocketWriter& writer,
+    const ResponseHandler& on_response
+) {
+    chat::ChatHistory history;
+    run_connection(fd, writer, history, on_response);
 }
 
 } // namespace inbound
