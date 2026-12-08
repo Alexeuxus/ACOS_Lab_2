@@ -1,97 +1,94 @@
 #include <stdexcept>
-#include <string>
+#include <utility>
 
 #include "inbound_fsm.hpp"
 
 namespace inbound {
 
+InboundFSM::InboundFSM()
+    : state_(State::WaitRequest),
+      last_request_id_(std::nullopt),
+      history_(&owned_history_) {}
+
+InboundFSM::InboundFSM(chat::ChatHistory& history)
+    : state_(State::WaitRequest),
+      last_request_id_(std::nullopt),
+      history_(&history) {}
+
 State InboundFSM::state() const noexcept {
     return state_;
-}
-
-void InboundFSM::transition_to(State next) {
-    bool allowed = false;
-
-    switch (state_) {
-        case State::WaitingRequest:
-            allowed =
-                next == State::ProcessingRequest ||
-                next == State::Stopped;
-            break;
-
-        case State::ProcessingRequest:
-            allowed =
-                next == State::SendingResponse ||
-                next == State::Error;
-            break;
-
-        case State::SendingResponse:
-            allowed =
-                next == State::WaitingRequest ||
-                next == State::Error;
-            break;
-
-        case State::Error:
-            allowed =
-                next == State::WaitingRequest ||
-                next == State::Stopped;
-            break;
-
-        case State::Stopped:
-            allowed = false;
-            break;
-    }
-
-    if (!allowed) {
-        throw std::logic_error(
-            "Invalid FSM state transition"
-        );
-    }
-
-    state_ = next;
 }
 
 void InboundFSM::handle_request(
     SocketWriter& writer,
     const protocol::Message& request
 ) {
-    if (state_ != State::WaitingRequest) {
-        throw std::logic_error(
-            "FSM is not waiting for a request"
-        );
+    state_ = State::ValidateRequest;
+
+    if (request.kind != protocol::MessageKind::Request) {
+        state_ = State::ProtocolError;
+        throw std::invalid_argument("Expected request message");
     }
 
-    transition_to(State::ProcessingRequest);
-
-    if (request.kind != protocol::MessageKind::Request ||
-        request.command != protocol::Command::Ping) {
-
-        transition_to(State::Error);
-        transition_to(State::WaitingRequest);
-
-        throw std::invalid_argument(
-            "Unsupported incoming request"
-        );
+    if (request.id == 0) {
+        state_ = State::ProtocolError;
+        throw std::invalid_argument("Request id must be positive");
     }
 
-    const protocol::Message response{
+    if (last_request_id_.has_value() && request.id <= *last_request_id_) {
+        state_ = State::ProtocolError;
+        throw std::invalid_argument("Request id must be strictly increasing");
+    }
+
+    if (request.command == protocol::Command::Ping ||
+        request.command == protocol::Command::History) {
+        if (!request.payload.empty()) {
+            state_ = State::ProtocolError;
+            throw std::invalid_argument("Unexpected payload for command");
+        }
+    } else if (request.command == protocol::Command::Msg) {
+        if (request.payload.empty()) {
+            state_ = State::ProtocolError;
+            throw std::invalid_argument("MSG payload must not be empty");
+        }
+        if (request.payload.find('\n') != std::string::npos ||
+            request.payload.find('\r') != std::string::npos ||
+            request.payload.find('|') != std::string::npos) {
+            state_ = State::ProtocolError;
+            throw std::invalid_argument("MSG payload contains forbidden characters");
+        }
+    } else {
+        state_ = State::ProtocolError;
+        throw std::invalid_argument("Unsupported request command");
+    }
+
+    last_request_id_ = request.id;
+
+    state_ = State::ExecuteCommand;
+
+    protocol::Message response{
         protocol::MessageKind::Response,
         request.id,
-        protocol::Command::Pong
+        protocol::Command::Pong,
+        ""
     };
 
-    transition_to(State::SendingResponse);
-
-    try {
-        writer.send_line(protocol::serialize(response));
-
-    } catch (...) {
-        transition_to(State::Error);
-        transition_to(State::Stopped);
-        throw;
+    if (request.command == protocol::Command::Ping) {
+        response.command = protocol::Command::Pong;
+    } else if (request.command == protocol::Command::Msg) {
+        history_->add_message(chat::Direction::Incoming, request.payload);
+        response.command = protocol::Command::Ok;
+    } else if (request.command == protocol::Command::History) {
+        response.command = protocol::Command::History;
+        response.payload = history_->serialize_payload();
     }
 
-    transition_to(State::WaitingRequest);
+    state_ = State::SendResponse;
+
+    const std::string serialized = protocol::serialize(response);
+    writer.send_line(serialized);
+
+    state_ = State::WaitRequest;
 }
 
 } // namespace inbound

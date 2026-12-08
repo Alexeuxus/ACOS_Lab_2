@@ -66,6 +66,18 @@ FdGuard establish_peer_connection(const Config& cfg) {
     }
 }
 
+class ThreadGuard {
+public:
+    explicit ThreadGuard(std::thread& t) noexcept : t_(t) {}
+    ~ThreadGuard() {
+        if (t_.joinable()) {
+            t_.join();
+        }
+    }
+private:
+    std::thread& t_;
+};
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -84,6 +96,7 @@ int main(int argc, char* argv[]) {
                 inbound::run_connection(
                     peer_fd.get(),
                     writer,
+                    history,
                     [&outbound_fsm](const protocol::Message& resp) {
                         outbound_fsm.on_response(resp);
                     }
@@ -94,15 +107,12 @@ int main(int argc, char* argv[]) {
             outbound_fsm.on_disconnect();
             cli.stop();
         });
+        ThreadGuard reader_guard(reader_thread);
 
         cli.run();
 
         outbound_fsm.on_disconnect();
         ::shutdown(peer_fd.get(), SHUT_RDWR);
-
-        if (reader_thread.joinable()) {
-            reader_thread.join();
-        }
 
         return 0;
     } catch (const std::exception& ex) {

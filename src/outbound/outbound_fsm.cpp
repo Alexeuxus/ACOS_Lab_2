@@ -20,7 +20,7 @@ protocol::Command expected_response_command(protocol::Command req_cmd) {
     }
 }
 
-}
+} // namespace
 
 OutboundFSM::OutboundFSM(SocketWriter& writer, std::chrono::milliseconds timeout)
     : writer_(writer), timeout_(timeout) {}
@@ -119,4 +119,4 @@ void OutboundFSM::on_disconnect() {
     cv_.notify_all();
 }
 
-}
+} // namespace outbound

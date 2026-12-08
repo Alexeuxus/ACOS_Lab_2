@@ -55,10 +55,11 @@ target_include_directories(listener_test PRIVATE
 
 add_executable(inbound_fsm_test
     tests/inbound_fsm_test.cpp
-    src/inbound/inbound_fsm.cpp
-    src/common/socket_io.cpp
     src/common/protocol.cpp
+    src/common/socket_io.cpp
     src/common/socket_writer.cpp
+    src/common/chat_history.cpp
+    src/inbound/inbound_fsm.cpp
 )
 
 target_include_directories(inbound_fsm_test PRIVATE
@@ -69,11 +70,12 @@ target_link_libraries(inbound_fsm_test PRIVATE Threads::Threads)
 
 add_executable(connection_loop_test
     tests/connection_loop_test.cpp
-    src/inbound/connection_loop.cpp
-    src/inbound/inbound_fsm.cpp
-    src/common/socket_io.cpp
     src/common/protocol.cpp
+    src/common/socket_io.cpp
     src/common/socket_writer.cpp
+    src/common/chat_history.cpp
+    src/inbound/inbound_fsm.cpp
+    src/inbound/connection_loop.cpp
 )
 
 target_include_directories(connection_loop_test PRIVATE

@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include "../common/chat_history.hpp"
 #include "../common/protocol.hpp"
 #include "../common/socket_writer.hpp"
 
@@ -13,6 +14,13 @@ using ResponseHandler =
 void run_connection(
     int fd,
     SocketWriter& writer,
+    const ResponseHandler& on_response
+);
+
+void run_connection(
+    int fd,
+    SocketWriter& writer,
+    chat::ChatHistory& history,
     const ResponseHandler& on_response
 );
 
