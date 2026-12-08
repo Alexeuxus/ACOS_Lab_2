@@ -1,46 +1,35 @@
 #pragma once
 
-#include <iostream>
+#include <chrono>
+#include <cstddef>
 #include <mutex>
 #include <string>
 #include <vector>
 
-namespace common {
+namespace chat {
 
-enum class MessageDirection {
-    Outgoing,
-    Incoming
+enum class Direction {
+    Incoming,
+    Outgoing
 };
 
-struct ChatEntry {
-    std::string timestamp;
-    MessageDirection direction;
+struct Entry {
+    std::chrono::system_clock::time_point timestamp;
+    Direction direction;
     std::string text;
 };
 
 class ChatHistory {
 public:
-    explicit ChatHistory(std::string file_path);
+    void add_message(Direction direction, std::string text);
 
-    ChatHistory(const ChatHistory&) = delete;
-    ChatHistory& operator=(const ChatHistory&) = delete;
+    std::vector<Entry> snapshot() const;
 
-    void add_message(MessageDirection dir, const std::string& text);
-
-    std::vector<ChatEntry> get_all() const;
-
-    void print(std::ostream& out = std::cout) const;
-
-    std::size_t size() const;
+    std::string serialize_payload() const;
 
 private:
-    void load_from_file();
-    void append_to_file(const ChatEntry& entry) const;
-    static std::string current_timestamp();
-
-    std::string file_path_;
     mutable std::mutex mutex_;
-    std::vector<ChatEntry> entries_;
+    std::vector<Entry> entries_;
 };
 
-} // namespace common
+} // namespace chat
