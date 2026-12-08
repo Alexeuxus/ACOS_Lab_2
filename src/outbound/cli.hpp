@@ -4,22 +4,22 @@
 #include <iostream>
 #include <string>
 
+#include "../common/chat_history.hpp"
 #include "outbound_fsm.hpp"
 
 namespace outbound {
 
 class Cli {
 public:
-    explicit Cli(
+    Cli(
         OutboundFSM& fsm,
+        chat::ChatHistory& history,
         std::istream& in = std::cin,
         std::ostream& out = std::cout
     );
 
-    // Запускает блокирующий цикл чтения команд пользователя из консоли.
     void run();
 
-    // Позволяет остановить цикл извне (например, при разрыве соединения).
     void stop() noexcept;
 
 private:
@@ -30,9 +30,10 @@ private:
     void print_help();
 
     OutboundFSM& fsm_;
+    chat::ChatHistory& history_;
     std::istream& in_;
     std::ostream& out_;
     std::atomic<bool> running_{false};
 };
 
-} // namespace outbound
+}

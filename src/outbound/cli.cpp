@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <string_view>
+#include <vector>
 
 namespace outbound {
 
@@ -15,10 +16,29 @@ std::string trim_left(std::string_view sv) {
     return std::string(sv.substr(pos));
 }
 
-} // namespace
+std::vector<std::string> split_payload(std::string_view payload) {
+    std::vector<std::string> items;
+    if (payload.empty()) {
+        return items;
+    }
 
-Cli::Cli(OutboundFSM& fsm, std::istream& in, std::ostream& out)
-    : fsm_(fsm), in_(in), out_(out) {}
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t pos = payload.find('|', start);
+        if (pos == std::string_view::npos) {
+            items.emplace_back(payload.substr(start));
+            break;
+        }
+        items.emplace_back(payload.substr(start, pos - start));
+        start = pos + 1;
+    }
+    return items;
+}
+
+}
+
+Cli::Cli(OutboundFSM& fsm, chat::ChatHistory& history, std::istream& in, std::ostream& out)
+    : fsm_(fsm), history_(history), in_(in), out_(out) {}
 
 void Cli::stop() noexcept {
     running_.store(false);
@@ -32,7 +52,6 @@ void Cli::run() {
     while (running_.load()) {
         out_ << "> " << std::flush;
         if (!std::getline(in_, line)) {
-            // Обработка EOF (Ctrl+D)
             out_ << "\nЗавершение работы CLI...\n";
             running_.store(false);
             break;
@@ -103,22 +122,69 @@ void Cli::handle_ping() {
 }
 
 void Cli::handle_msg(const std::string& text) {
-    // Будет подключено к OutboundFSM и ChatHistory после расширения protocol.hpp
-    out_ << "[В разработке] Отправка сообщения \"" << text
-         << "\" станет доступна после согласования команды MSG в протоколе.\n";
+    if (text.find('|') != std::string::npos ||
+        text.find('\n') != std::string::npos ||
+        text.find('\r') != std::string::npos) {
+        out_ << "[Ошибка] Сообщение не должно содержать символ '|' или перевод строки.\n";
+        return;
+    }
+
+    const RequestResult res = fsm_.send_request(protocol::Command::Msg, text);
+
+    switch (res.status) {
+        case RequestStatus::Success:
+            history_.add_message(chat::Direction::Outgoing, text);
+            out_ << "[Отправлено] " << text << "\n";
+            break;
+        case RequestStatus::Timeout:
+            out_ << "[Таймаут] Не удалось доставить сообщение: " << res.error_message << "\n";
+            break;
+        case RequestStatus::Disconnected:
+            out_ << "[Отключено] " << res.error_message << "\n";
+            stop();
+            break;
+        case RequestStatus::ProtocolError:
+            out_ << "[Ошибка протокола] " << res.error_message << "\n";
+            break;
+    }
 }
 
 void Cli::handle_history() {
-    // Будет подключено к ChatHistory на следующем этапе
-    out_ << "[В разработке] Просмотр и запрос истории подключатся на этапе ChatHistory.\n";
+    const RequestResult res = fsm_.send_request(protocol::Command::History);
+
+    switch (res.status) {
+        case RequestStatus::Success: {
+            const std::vector<std::string> messages = split_payload(res.response->payload);
+            if (messages.empty()) {
+                out_ << "[История на удаленном узле пуста]\n";
+            } else {
+                out_ << "=== История сообщений peer (" << messages.size() << ") ===\n";
+                for (std::size_t i = 0; i < messages.size(); ++i) {
+                    out_ << "  " << (i + 1) << ". " << messages[i] << "\n";
+                }
+                out_ << "=================================\n";
+            }
+            break;
+        }
+        case RequestStatus::Timeout:
+            out_ << "[Таймаут] " << res.error_message << "\n";
+            break;
+        case RequestStatus::Disconnected:
+            out_ << "[Отключено] " << res.error_message << "\n";
+            stop();
+            break;
+        case RequestStatus::ProtocolError:
+            out_ << "[Ошибка протокола] " << res.error_message << "\n";
+            break;
+    }
 }
 
 void Cli::print_help() {
     out_ << "Доступные команды:\n"
          << "  /ping         — проверить связь с узлом\n"
          << "  /msg <текст>  — отправить сообщение\n"
-         << "  /history      — показать историю переписки\n"
+         << "  /history      — запросить историю переписки у собеседника\n"
          << "  /quit         — выйти из программы\n";
 }
 
-} // namespace outbound
+}

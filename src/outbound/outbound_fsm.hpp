@@ -41,13 +41,10 @@ public:
     OutboundFSM(const OutboundFSM&) = delete;
     OutboundFSM& operator=(const OutboundFSM&) = delete;
 
-    // Инициирует отправку запроса и синхронно ждет сопоставленный ответ.
-    RequestResult send_request(protocol::Command cmd);
+    RequestResult send_request(protocol::Command cmd, std::string payload = "");
 
-    // Колбэк для передачи в inbound::run_connection (ResponseHandler).
     void on_response(const protocol::Message& msg);
 
-    // Вызывается при закрытии соединения циклом чтения, чтобы разблокировать ожидание.
     void on_disconnect();
 
     State state() const;
@@ -67,4 +64,4 @@ private:
     std::optional<protocol::Message> received_response_;
 };
 
-} // namespace outbound
+}
