@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <string_view>
-#include <vector>
 
 namespace outbound {
 
@@ -14,25 +13,6 @@ std::string trim_left(std::string_view sv) {
         return "";
     }
     return std::string(sv.substr(pos));
-}
-
-std::vector<std::string> split_payload(std::string_view payload) {
-    std::vector<std::string> items;
-    if (payload.empty()) {
-        return items;
-    }
-
-    std::size_t start = 0;
-    while (true) {
-        const std::size_t pos = payload.find('|', start);
-        if (pos == std::string_view::npos) {
-            items.emplace_back(payload.substr(start));
-            break;
-        }
-        items.emplace_back(payload.substr(start, pos - start));
-        start = pos + 1;
-    }
-    return items;
 }
 
 }
@@ -73,8 +53,6 @@ void Cli::handle_line(const std::string& line) {
 
     if (trimmed == "/ping") {
         handle_ping();
-    } else if (trimmed == "/history") {
-        handle_history();
     } else if (trimmed == "/quit" || trimmed == "/exit") {
         out_ << "Выход из чата...\n";
         stop();
@@ -149,41 +127,10 @@ void Cli::handle_msg(const std::string& text) {
     }
 }
 
-void Cli::handle_history() {
-    const RequestResult res = fsm_.send_request(protocol::Command::History);
-
-    switch (res.status) {
-        case RequestStatus::Success: {
-            const std::vector<std::string> messages = split_payload(res.response->payload);
-            if (messages.empty()) {
-                out_ << "[История на удаленном узле пуста]\n";
-            } else {
-                out_ << "=== История сообщений peer (" << messages.size() << ") ===\n";
-                for (std::size_t i = 0; i < messages.size(); ++i) {
-                    out_ << "  " << (i + 1) << ". " << messages[i] << "\n";
-                }
-                out_ << "=================================\n";
-            }
-            break;
-        }
-        case RequestStatus::Timeout:
-            out_ << "[Таймаут] " << res.error_message << "\n";
-            break;
-        case RequestStatus::Disconnected:
-            out_ << "[Отключено] " << res.error_message << "\n";
-            stop();
-            break;
-        case RequestStatus::ProtocolError:
-            out_ << "[Ошибка протокола] " << res.error_message << "\n";
-            break;
-    }
-}
-
 void Cli::print_help() {
     out_ << "Доступные команды:\n"
          << "  /ping         — проверить связь с узлом\n"
          << "  /msg <текст>  — отправить сообщение\n"
-         << "  /history      — запросить историю переписки у собеседника\n"
          << "  /quit         — выйти из программы\n";
 }
 

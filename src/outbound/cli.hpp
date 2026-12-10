@@ -26,7 +26,6 @@ private:
     void handle_line(const std::string& line);
     void handle_ping();
     void handle_msg(const std::string& text);
-    void handle_history();
     void print_help();
 
     OutboundFSM& fsm_;

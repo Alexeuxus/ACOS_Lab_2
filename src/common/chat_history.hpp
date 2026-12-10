@@ -21,6 +21,8 @@ struct Entry {
 
 class ChatHistory {
 public:
+    explicit ChatHistory(std::string file_path = "chat_history.txt");
+
     void add_message(Direction direction, std::string text);
 
     std::vector<Entry> snapshot() const;
@@ -28,6 +30,9 @@ public:
     std::string serialize_payload() const;
 
 private:
+    void load_from_file();
+
+    std::string file_path_;
     mutable std::mutex mutex_;
     std::vector<Entry> entries_;
 };

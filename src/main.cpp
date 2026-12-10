@@ -87,7 +87,9 @@ int main(int argc, char* argv[]) {
         FdGuard peer_fd = establish_peer_connection(cfg);
         SocketWriter writer(peer_fd.get());
 
-        chat::ChatHistory history;
+        const std::string history_file =
+            "chat_history_" + std::to_string(cfg.listen_port) + ".txt";
+        chat::ChatHistory history(history_file);
         outbound::OutboundFSM outbound_fsm(writer);
         outbound::Cli cli(outbound_fsm, history);
 
