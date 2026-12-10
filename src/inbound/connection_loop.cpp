@@ -1,3 +1,4 @@
+#include <iostream>
 #include <stdexcept>
 
 #include "connection_loop.hpp"
@@ -6,15 +7,15 @@
 
 namespace inbound {
 
-void run_connection(
+namespace {
+
+void run_connection_impl(
     int fd,
     SocketWriter& writer,
-    chat::ChatHistory& history,
+    InboundFSM& fsm,
     const ResponseHandler& on_response
 ) {
     LineReader reader(fd);
-
-    InboundFSM fsm(history);
 
     while (true) {
         const auto line = reader.recv_line();
@@ -22,12 +23,14 @@ void run_connection(
             return;
         }
 
-        const protocol::Message message =
-            protocol::parse(*line);
+        const protocol::Message message = protocol::parse(*line);
 
         switch (message.kind) {
-
             case protocol::MessageKind::Request:
+                if (message.command == protocol::Command::Msg) {
+                    std::cout << "\n[Собеседник]: " << message.payload
+                              << "\n> " << std::flush;
+                }
                 fsm.handle_request(writer, message);
                 break;
 
@@ -37,16 +40,15 @@ void run_connection(
                         "Response handler is not configured"
                     );
                 }
-
                 on_response(message);
                 break;
 
             default:
-                throw std::invalid_argument(
-                    "Unknown message kind"
-                );
+                throw std::invalid_argument("Unknown message kind");
         }
     }
+}
+
 }
 
 void run_connection(
@@ -54,8 +56,18 @@ void run_connection(
     SocketWriter& writer,
     const ResponseHandler& on_response
 ) {
-    chat::ChatHistory history;
-    run_connection(fd, writer, history, on_response);
+    InboundFSM fsm;
+    run_connection_impl(fd, writer, fsm, on_response);
 }
 
-} // namespace inbound
+void run_connection(
+    int fd,
+    SocketWriter& writer,
+    chat::ChatHistory& history,
+    const ResponseHandler& on_response
+) {
+    InboundFSM fsm(history);
+    run_connection_impl(fd, writer, fsm, on_response);
+}
+
+}

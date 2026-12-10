@@ -14,14 +14,14 @@ using ResponseHandler =
 void run_connection(
     int fd,
     SocketWriter& writer,
-    chat::ChatHistory& history,
     const ResponseHandler& on_response
 );
 
 void run_connection(
     int fd,
     SocketWriter& writer,
+    chat::ChatHistory& history,
     const ResponseHandler& on_response
 );
 
-} // namespace inbound
+}

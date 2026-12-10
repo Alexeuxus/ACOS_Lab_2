@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
+
 #include "../common/chat_history.hpp"
 #include "../common/protocol.hpp"
 #include "../common/socket_writer.hpp"
@@ -7,10 +10,11 @@
 namespace inbound {
 
 enum class State {
-    WaitingRequest,
-    ProcessingRequest,
-    SendingResponse,
-    Error,
+    WaitRequest,
+    ValidateRequest,
+    ExecuteCommand,
+    SendResponse,
+    ProtocolError,
     Stopped
 };
 
@@ -19,19 +23,20 @@ public:
     InboundFSM();
     explicit InboundFSM(chat::ChatHistory& history);
 
+    State state() const noexcept;
+
     void handle_request(
         SocketWriter& writer,
         const protocol::Message& request
     );
 
-    State state() const noexcept;
-
 private:
     void transition_to(State next);
 
+    State state_ = State::WaitRequest;
+    std::optional<std::uint64_t> last_request_id_;
     chat::ChatHistory owned_history_;
     chat::ChatHistory* history_;
-    State state_ = State::WaitingRequest;
 };
 
-} // namespace inbound
+}

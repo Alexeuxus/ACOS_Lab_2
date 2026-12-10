@@ -21,27 +21,33 @@ void InboundFSM::transition_to(State next) {
     bool allowed = false;
 
     switch (state_) {
-        case State::WaitingRequest:
+        case State::WaitRequest:
             allowed =
-                next == State::ProcessingRequest ||
+                next == State::ValidateRequest ||
                 next == State::Stopped;
             break;
 
-        case State::ProcessingRequest:
+        case State::ValidateRequest:
             allowed =
-                next == State::SendingResponse ||
-                next == State::Error;
+                next == State::ExecuteCommand ||
+                next == State::ProtocolError;
             break;
 
-        case State::SendingResponse:
+        case State::ExecuteCommand:
             allowed =
-                next == State::WaitingRequest ||
-                next == State::Error;
+                next == State::SendResponse ||
+                next == State::ProtocolError;
             break;
 
-        case State::Error:
+        case State::SendResponse:
             allowed =
-                next == State::WaitingRequest ||
+                next == State::WaitRequest ||
+                next == State::ProtocolError;
+            break;
+
+        case State::ProtocolError:
+            allowed =
+                next == State::WaitRequest ||
                 next == State::Stopped;
             break;
 
@@ -51,9 +57,7 @@ void InboundFSM::transition_to(State next) {
     }
 
     if (!allowed) {
-        throw std::logic_error(
-            "Invalid FSM state transition"
-        );
+        throw std::logic_error("Invalid FSM state transition");
     }
 
     state_ = next;
@@ -63,27 +67,68 @@ void InboundFSM::handle_request(
     SocketWriter& writer,
     const protocol::Message& request
 ) {
-    if (state_ != State::WaitingRequest) {
-        throw std::logic_error(
-            "FSM is not waiting for a request"
-        );
+    if (state_ != State::WaitRequest) {
+        throw std::logic_error("FSM is not waiting for a request");
     }
 
-    transition_to(State::ProcessingRequest);
-
-    protocol::Message response{
-        protocol::MessageKind::Response,
-        request.id,
-        protocol::Command::Pong,
-        {}
-    };
+    transition_to(State::ValidateRequest);
 
     try {
         if (request.kind != protocol::MessageKind::Request) {
+            throw std::invalid_argument("Expected request message");
+        }
+
+        if (request.id == 0) {
+            throw std::invalid_argument("Request id must be positive");
+        }
+
+        if (last_request_id_.has_value() &&
+            request.id <= *last_request_id_) {
             throw std::invalid_argument(
-                "Inbound FSM accepts requests only"
+                "Request id must be strictly increasing"
             );
         }
+
+        switch (request.command) {
+            case protocol::Command::Ping:
+            case protocol::Command::History:
+                if (!request.payload.empty()) {
+                    throw std::invalid_argument(
+                        "Unexpected payload for command"
+                    );
+                }
+                break;
+
+            case protocol::Command::Msg:
+                if (request.payload.empty()) {
+                    throw std::invalid_argument(
+                        "MSG payload must not be empty"
+                    );
+                }
+                if (request.payload.find('\n') != std::string::npos ||
+                    request.payload.find('\r') != std::string::npos ||
+                    request.payload.find('|') != std::string::npos) {
+                    throw std::invalid_argument(
+                        "MSG payload contains forbidden characters"
+                    );
+                }
+                break;
+
+            default:
+                throw std::invalid_argument(
+                    "Unsupported request command"
+                );
+        }
+
+        last_request_id_ = request.id;
+        transition_to(State::ExecuteCommand);
+
+        protocol::Message response{
+            protocol::MessageKind::Response,
+            request.id,
+            protocol::Command::Pong,
+            {}
+        };
 
         switch (request.command) {
             case protocol::Command::Ping:
@@ -105,27 +150,24 @@ void InboundFSM::handle_request(
 
             default:
                 throw std::invalid_argument(
-                    "Unsupported incoming request"
+                    "Unsupported request command"
                 );
         }
-    } catch (...) {
-        transition_to(State::Error);
-        transition_to(State::WaitingRequest);
-        throw;
-    }
 
-    transition_to(State::SendingResponse);
-
-    try {
+        transition_to(State::SendResponse);
         writer.send_line(protocol::serialize(response));
-
+        transition_to(State::WaitRequest);
     } catch (...) {
-        transition_to(State::Error);
-        transition_to(State::Stopped);
+        if (state_ == State::ValidateRequest ||
+            state_ == State::ExecuteCommand) {
+            transition_to(State::ProtocolError);
+            transition_to(State::WaitRequest);
+        } else if (state_ == State::SendResponse) {
+            transition_to(State::ProtocolError);
+            transition_to(State::Stopped);
+        }
         throw;
     }
-
-    transition_to(State::WaitingRequest);
 }
 
-} // namespace inbound
+}

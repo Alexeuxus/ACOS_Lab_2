@@ -38,7 +38,7 @@ int main() {
         LineReader peer_reader(peer.get());
 
         require(
-            fsm.state() == inbound::State::WaitingRequest,
+            fsm.state() == inbound::State::WaitRequest,
             "Incorrect initial state"
         );
 
@@ -78,8 +78,8 @@ int main() {
         std::cout << "PING -> PONG: OK\n";
 
         require(
-            fsm.state() == inbound::State::WaitingRequest,
-            "FSM did not return to WaitingRequest"
+            fsm.state() == inbound::State::WaitRequest,
+            "FSM did not return to WaitRequest"
         );
 
         std::cout << "State after successful request: OK\n";
@@ -106,7 +106,7 @@ int main() {
         std::cout << "Invalid request rejection: OK\n";
 
         require(
-            fsm.state() == inbound::State::WaitingRequest,
+            fsm.state() == inbound::State::WaitRequest,
             "FSM did not recover after invalid request"
         );
 

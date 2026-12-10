@@ -1,16 +1,14 @@
-
 #include "socket_io.hpp"
 
-#include <cerrno>
-#include <system_error>
 #include <sys/socket.h>
-#include <sys/types.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
 #include <stdexcept>
-#include <string>
 
 void send_all(int fd, std::string_view data) {
     std::size_t total_sent = 0;
-
     while (total_sent < data.size()) {
         const ssize_t sent = ::send(
             fd,
@@ -18,28 +16,16 @@ void send_all(int fd, std::string_view data) {
             data.size() - total_sent,
             MSG_NOSIGNAL
         );
-
-        if (sent > 0) {
-            total_sent += static_cast<std::size_t>(sent);
-            continue;
+        if (sent < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::runtime_error(std::string("send_all failed: ") + std::strerror(errno));
         }
-
-        if (sent == -1 && errno == EINTR) {
-            continue;
-        }
-
         if (sent == 0) {
-            throw std::system_error(
-                std::make_error_code(std::errc::io_error),
-                "send returned 0"
-            );
+            throw std::runtime_error("send_all failed: peer closed connection");
         }
-
-        throw std::system_error(
-            errno,
-            std::generic_category(),
-            "send"
-        );
+        total_sent += static_cast<std::size_t>(sent);
     }
 }
 
@@ -47,58 +33,34 @@ LineReader::LineReader(int fd) noexcept
     : fd_(fd) {}
 
 std::optional<std::string> LineReader::recv_line() {
-    constexpr std::size_t max_line_size = 64 * 1024;
-    constexpr std::size_t chunk_size = 4096;
-
     while (true) {
-        const std::size_t newline_pos = buffer_.find('\n');
-
-        if (newline_pos != std::string::npos) {
-            if (newline_pos > max_line_size) {
-                throw std::length_error("Incoming message is too large");
+        const std::size_t nl_pos = buffer_.find('\n');
+        if (nl_pos != std::string::npos) {
+            std::string line = buffer_.substr(0, nl_pos);
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
             }
-
-            std::string line = buffer_.substr(0, newline_pos);
-            buffer_.erase(0, newline_pos + 1);
-
+            buffer_.erase(0, nl_pos + 1);
             return line;
         }
 
-        if (buffer_.size() > max_line_size) {
-            throw std::length_error("Incoming message is too large");
+        char chunk[1024];
+        const ssize_t received = ::recv(fd_, chunk, sizeof(chunk), 0);
+        if (received < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::runtime_error(std::string("recv_line failed: ") + std::strerror(errno));
         }
-
-        char chunk[chunk_size];
-
-        ssize_t received;
-
-        do {
-            received = ::recv(fd_, chunk, sizeof(chunk), 0);
-        } while (received == -1 && errno == EINTR);
-
-        if (received > 0) {
-            buffer_.append(
-                chunk,
-                static_cast<std::size_t>(received)
-            );
-
-            continue;
-        }
-
         if (received == 0) {
             if (buffer_.empty()) {
                 return std::nullopt;
             }
-
-            throw std::runtime_error(
-                "Connection closed before message was complete"
-            );
+            std::string remaining = std::move(buffer_);
+            buffer_.clear();
+            return remaining;
         }
 
-        throw std::system_error(
-            errno,
-            std::generic_category(),
-            "recv"
-        );
+        buffer_.append(chunk, static_cast<std::size_t>(received));
     }
 }
