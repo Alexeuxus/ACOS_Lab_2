@@ -1,6 +1,5 @@
 #include <sys/socket.h>
 
-#include <atomic>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
